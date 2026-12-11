@@ -1,0 +1,92 @@
+@import "tailwindcss";
+
+/*
+  Hangul Tutor — Korean color palette inspired by hanbok tradition.
+  Background: milky white
+  Primary text: deep indigo
+  Accents: joseon rose, celadon teal, korean blue, vermilion red
+*/
+:root {
+  --background: #faf7f2;
+  --background-card: #ffffff;
+  --foreground: #2b4c7e;
+  --foreground-muted: #6b7c95;
+  --accent-blue: #5b7db1;
+  --accent-rose: #f4d4d8;
+  --accent-teal: #b0c4b1;
+  --accent-vermilion: #c8553d;
+  --accent-success: #5b8c5a;
+  --accent-warning: #e5b567;
+  --border: #e6e0d8;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-card: var(--background-card);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--foreground-muted);
+  --color-blue: var(--accent-blue);
+  --color-rose: var(--accent-rose);
+  --color-teal: var(--accent-teal);
+  --color-vermilion: var(--accent-vermilion);
+  --color-success: var(--accent-success);
+  --color-warning: var(--accent-warning);
+  --color-border: var(--border);
+  --font-sans: "Inter", "Pretendard", "Noto Sans KR", sans-serif;
+  --font-korean: "Pretendard", "Noto Sans KR", sans-serif;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+}
+
+/* Large hangul display font */
+.font-hangul {
+  font-family: "Pretendard", "Noto Sans KR", "Malgun Gothic", sans-serif;
+  font-weight: 500;
+}
+
+/* Subtle paper texture using radial gradient */
+.bg-paper {
+  background:
+    radial-gradient(circle at 20% 20%, rgba(244, 212, 216, 0.15) 0%, transparent 40%),
+    radial-gradient(circle at 80% 80%, rgba(176, 196, 177, 0.15) 0%, transparent 40%),
+    var(--background);
+}
+
+/* Decorative dashed border reminiscent of hanji paper */
+.border-hanji {
+  border: 1px dashed var(--accent-blue);
+}
+
+/* Smooth transitions on interactive elements */
+button, a {
+  transition: all 0.2s ease;
+}
+
+/* Korean character card hover */
+.grapheme-card {
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+.grapheme-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 24px rgba(43, 76, 126, 0.12);
+}
+
+/* Scrollbar styling */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: var(--background);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--accent-blue);
+  border-radius: 5px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--foreground);
+}
