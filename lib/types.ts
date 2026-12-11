@@ -42,7 +42,62 @@ export type ExerciseType =
   | "recognition-b" // romanization -> choose grapheme
   | "audio"
   | "syllables"
-  | "writing";
+  | "writing"
+  | "ring"; // endless weighted practice (spaced repetition)
+
+// ============================================================================
+// Ring training (endless weighted practice)
+// ============================================================================
+
+/**
+ * Weighted grapheme — per-grapheme state for the endless ring training module.
+ *
+ * Algorithm:
+ *   - Every wrong answer: weight += 2 (capped at MAX_WEIGHT=10)
+ *   - Every correct answer: weight -= 1 (min 0)
+ *   - 5 correct answers in a row (streak): weight drops to 0 immediately
+ *   - When weight=0 AND totalSeen>=10 AND accuracy>=0.9: status becomes "mastered",
+ *     base probability drops to 0.1 (still appears, but rarely)
+ *
+ * Probability of being picked next is proportional to:
+ *   baseProb + weight * WEIGHT_MULTIPLIER
+ * where baseProb=1 for normal, 0.1 for mastered, WEIGHT_MULTIPLIER=2.
+ *
+ * To avoid showing the same grapheme twice in a row, the previous id is excluded.
+ */
+export interface WeightedGrapheme {
+  id: string;
+  /** Current weight, 0..MAX_WEIGHT. Higher = appears more often. */
+  weight: number;
+  /** Correct answers in a row (resets on wrong answer). */
+  correctStreak: number;
+  /** Total times this grapheme was shown. */
+  totalSeen: number;
+  /** Total correct answers. */
+  totalCorrect: number;
+  /** True when grapheme is considered "mastered" — weight 0, seen 10+, accuracy 90%+. */
+  mastered: boolean;
+  /** ISO timestamp of last answer. */
+  lastAnswered: string | null;
+}
+
+export type RingDirection = "a" | "b"; // A: grapheme -> RR, B: RR -> grapheme
+export type RingAnswerMode = "buttons" | "input";
+
+export interface RingSessionStats {
+  /** Total answers in current session. */
+  total: number;
+  /** Correct answers in current session. */
+  correct: number;
+  /** Current streak across all graphemes (resets on any wrong answer). */
+  sessionStreak: number;
+  /** Best streak this session. */
+  bestStreak: number;
+  /** Last 20 answers as booleans (true=correct), oldest first. */
+  recent: boolean[];
+  /** ISO timestamp when session started. */
+  startedAt: string;
+}
 
 export interface ExerciseStats {
   correct: number;

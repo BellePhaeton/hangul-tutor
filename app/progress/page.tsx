@@ -10,6 +10,7 @@ import { ExerciseStats, ExerciseType } from "../../lib/types";
 const EXERCISE_LABELS: Record<ExerciseType, { ru: string; char: string }> = {
   "recognition-a": { ru: "Распознавание A (символ → RR)", char: "ㄱ→g" },
   "recognition-b": { ru: "Распознавание B (RR → символ)", char: "g→ㄱ" },
+  ring: { ru: "Кольцевая тренировка (бесконечная)", char: "🔄" },
   audio: { ru: "Аудио", char: "🔊" },
   syllables: { ru: "Слоги", char: "가" },
   writing: { ru: "Письмо", char: "✎" },
