@@ -45,6 +45,16 @@ const EXERCISES = [
     status: "Доступно",
   },
   {
+    id: "words",
+    title: "Тренировка слов",
+    description:
+      "180+ слов по 10 темам: еда, семья, числа, природа, действия и др. Хангыль ↔ перевод, хангыль → RR. Mastery по каждому слову.",
+    href: "/practice/words",
+    char: "📖",
+    color: "blue",
+    status: "Доступно",
+  },
+  {
     id: "writing",
     title: "Письмо от руки",
     description:

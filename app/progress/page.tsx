@@ -14,6 +14,7 @@ const EXERCISE_LABELS: Record<ExerciseType, { ru: string; char: string }> = {
   audio: { ru: "Аудио", char: "🔊" },
   syllables: { ru: "Слоги", char: "가" },
   writing: { ru: "Письмо", char: "✎" },
+  words: { ru: "Тренировка слов", char: "📖" },
 };
 
 export default function ProgressPage() {

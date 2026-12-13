@@ -7,6 +7,7 @@ import { useProgress } from "../lib/store/progress";
 const NAV_ITEMS = [
   { href: "/", label: "Главная" },
   { href: "/alphabet", label: "Алфавит" },
+  { href: "/vocabulary", label: "Словарь" },
   { href: "/practice", label: "Упражнения" },
   { href: "/progress", label: "Прогресс" },
 ];

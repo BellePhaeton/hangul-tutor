@@ -6,6 +6,8 @@ import Header from "../../../components/Header";
 import { ALL_GRAPHEMES, CONSONANTS, VOWELS } from "../../../lib/data/graphemes";
 import { Grapheme } from "../../../lib/types";
 import { useProgress } from "../../../lib/store/progress";
+import { useMastery } from "../../../lib/store/mastery";
+import { useWakeLock } from "../../../lib/useWakeLock";
 
 type Mode = "a" | "b"; // A: grapheme -> romanization, B: romanization -> grapheme
 type Phase = "intro" | "question" | "result";
@@ -69,11 +71,21 @@ export default function RecognitionPage() {
 
   const recordAnswer = useProgress((s) => s.recordAnswer);
   const markLearned = useProgress((s) => s.markGraphemeLearned);
+  const recordMastery = useMastery((s) => s.recordAnswer);
   const [hydrated, setHydrated] = useState(false);
+  const { request: requestWakeLock, release: releaseWakeLock } = useWakeLock();
 
   useEffect(() => {
     setHydrated(true);
   }, []);
+
+  // Keep screen on during active training
+  useEffect(() => {
+    if (phase === "question") {
+      requestWakeLock();
+      return () => releaseWakeLock();
+    }
+  }, [phase, requestWakeLock, releaseWakeLock]);
 
   // Filter graphemes based on category selection in intro
   const [filter, setFilter] = useState<"all" | "consonants" | "vowels">("all");
@@ -112,11 +124,10 @@ export default function RecognitionPage() {
     setAnswered(true);
     const q = questions[current];
     const correct = idx === q.correctIndex;
-    if (mode === "a") {
-      recordAnswer("recognition-a", correct);
-    } else {
-      recordAnswer("recognition-b", correct);
-    }
+    const exerciseType = mode === "a" ? "recognition-a" : "recognition-b";
+    recordAnswer(exerciseType, correct);
+    // Feed the unified mastery tracker
+    recordMastery(q.target.id, exerciseType, correct);
     setResults((r) => [...r, { question: q, chosen: idx, correct }]);
     if (correct) {
       markLearned(q.target.id);

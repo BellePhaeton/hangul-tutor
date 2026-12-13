@@ -27,6 +27,19 @@ export interface Grapheme {
   exampleWords: string[];
 }
 
+// Vocabulary word categories (topical grouping for the dictionary and training)
+export type WordCategory =
+  | "food"
+  | "family"
+  | "numbers"
+  | "nature"
+  | "body"
+  | "time"
+  | "actions"
+  | "pronouns"
+  | "adjectives"
+  | "objects";
+
 export interface Word {
   id: string;
   hangul: string;
@@ -35,6 +48,8 @@ export interface Word {
   /** ID of the grapheme this word starts with (or contains prominently) */
   graphemeId: string;
   level: "basic" | "intermediate";
+  /** Topical category for grouping in the dictionary and training filters */
+  category: WordCategory;
 }
 
 export type ExerciseType =
@@ -43,6 +58,7 @@ export type ExerciseType =
   | "audio"
   | "syllables"
   | "writing"
+  | "words"
   | "ring"; // endless weighted practice (spaced repetition)
 
 // ============================================================================
@@ -114,4 +130,57 @@ export interface ProgressState {
     language: "ru" | "en";
     audioEnabled: boolean;
   };
+}
+
+// ============================================================================
+// Unified Grapheme Mastery (replaces WeightedGrapheme + learnedGraphemes)
+// ============================================================================
+
+export type MasteryStatus = "new" | "learning" | "reviewing" | "mastered";
+
+/**
+ * Unified per-grapheme mastery state.
+ *
+ * Simplified SM-2 algorithm:
+ *   - Correct answer: masteryScore += 10 (capped at 100), interval × 2 (capped at 30 days)
+ *   - Wrong answer:   masteryScore -= 20 (min 0), interval = 1 day
+ *   - Decay:          every day without practice, masteryScore -= 5 (min 0),
+ *                     interval × 0.8 (min 1 day)
+ *
+ * Status thresholds:
+ *   - "new":        totalSeen === 0
+ *   - "learning":   masteryScore < 30
+ *   - "reviewing":  30 <= masteryScore < 80
+ *   - "mastered":   masteryScore >= 80 AND totalSeen >= 10
+ *
+ * nextReviewAt = lastAnsweredAt + interval days.
+ * A grapheme is "due" when nextReviewAt <= now.
+ */
+export interface GraphemeMastery {
+  id: string;
+  /** Total times this grapheme was answered across all exercises. */
+  totalSeen: number;
+  /** Total correct answers. */
+  totalCorrect: number;
+  /** Unified mastery score 0..100. Higher = better mastered. Decays over time. */
+  masteryScore: number;
+  /** Days until next review. Doubled on correct, reset to 1 on wrong. Max 30. */
+  interval: number;
+  /** ISO timestamp when this grapheme should next be reviewed. */
+  nextReviewAt: string;
+  /** Computed status for UI. */
+  status: MasteryStatus;
+  /** ISO timestamp of last answer, or null if never answered. */
+  lastAnsweredAt: string | null;
+  /** Last 20 answers across all exercises, newest at end. */
+  recentAnswers: { exercise: ExerciseType; correct: boolean; at: string }[];
+}
+
+/**
+ * Record of a single answer event — stored in recentAnswers of GraphemeMastery.
+ */
+export interface AnswerRecord {
+  exercise: ExerciseType;
+  correct: boolean;
+  at: string;
 }

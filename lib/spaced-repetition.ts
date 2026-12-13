@@ -1,108 +1,58 @@
 "use client";
 
-import { Grapheme, WeightedGrapheme } from "./types";
+import { Grapheme, GraphemeMastery } from "./types";
 import { ALL_GRAPHEMES } from "./data/graphemes";
 import {
-  MAX_WEIGHT,
-  WEIGHT_MULTIPLIER,
-  STREAK_THRESHOLD,
-  MASTERED_MIN_SEEN,
-  MASTERED_MIN_ACCURACY,
-  MASTERED_BASE_PROB,
-} from "./store/weights";
+  MASTERY_THRESHOLD_MASTERED,
+} from "./store/mastery";
 
 /**
- * Pick the next grapheme to show, weighted by current WeightedGrapheme state.
+ * Pick the next grapheme to show, weighted by mastery state.
  *
- * Probability of a grapheme being picked is proportional to:
- *   baseProb + weight * WEIGHT_MULTIPLIER
+ * Selection priority (highest to lowest):
+ *   1. Graphemes that are "due" (nextReviewAt <= now) — these need review
+ *   2. Graphemes with low masteryScore (still learning)
+ *   3. New graphemes (totalSeen === 0) — normal priority
+ *   4. Mastered graphemes — lowest priority (rarely shown)
  *
- * - baseProb = 1 for normal graphemes, MASTERED_BASE_PROB (0.1) for mastered ones
- * - The last shown grapheme is excluded to avoid back-to-back repeats
- * - If only one grapheme is available (edge case), it is returned anyway
+ * Concrete scoring formula:
+ *   score = (due ? 30 : 0) + (100 - masteryScore) + (status==="new" ? 10 : 0)
+ *           - (status==="mastered" ? 50 : 0) + random() * 5
+ *
+ * The last shown grapheme is excluded to avoid back-to-back repeats.
  */
 export function pickNextGrapheme(
-  weights: Record<string, WeightedGrapheme>,
+  mastery: Record<string, GraphemeMastery>,
   lastId: string | null,
   pool: Grapheme[] = ALL_GRAPHEMES
 ): Grapheme {
+  const now = Date.now();
   const candidates = pool.filter((g) => g.id !== lastId);
-  // Edge case: only one or zero candidates after exclusion
   if (candidates.length === 0) return pool[0] ?? ALL_GRAPHEMES[0];
   if (candidates.length === 1) return candidates[0];
 
-  // Build weighted probabilities
-  const probs = candidates.map((g) => {
-    const w = weights[g.id];
-    if (!w) return 1; // fresh grapheme
-    const base = w.mastered ? MASTERED_BASE_PROB : 1;
-    return base + w.weight * WEIGHT_MULTIPLIER;
+  const scores = candidates.map((g) => {
+    const m = mastery[g.id];
+    if (!m) return 10 + Math.random() * 5; // fresh grapheme — moderate priority
+    const due = new Date(m.nextReviewAt).getTime() <= now;
+    const dueBonus = due ? 30 : 0;
+    const weaknessBonus = 100 - m.masteryScore; // 0..100, higher = weaker
+    const newBonus = m.status === "new" ? 10 : 0;
+    const masteredPenalty = m.status === "mastered" ? 50 : 0;
+    return dueBonus + weaknessBonus + newBonus - masteredPenalty + Math.random() * 5;
   });
 
-  const total = probs.reduce((a, b) => a + b, 0);
-  let r = Math.random() * total;
-  for (let i = 0; i < candidates.length; i++) {
-    r -= probs[i];
-    if (r <= 0) return candidates[i];
-  }
-  // Fallback (shouldn't reach here due to floating point, but just in case)
-  return candidates[candidates.length - 1];
-}
-
-/**
- * Update a WeightedGrapheme after an answer.
- *
- * Rules:
- *   - Wrong answer: weight += 2 (capped at MAX_WEIGHT), correctStreak = 0
- *   - Correct answer: correctStreak += 1
- *     - If correctStreak >= STREAK_THRESHOLD (5): weight = 0
- *     - Else: weight = max(0, weight - 1)
- *   - Always: totalSeen += 1, totalCorrect += (correct ? 1 : 0), lastAnswered = now
- *   - Mastered flag is recomputed:
- *       mastered = weight === 0 && totalSeen >= 10 && accuracy >= 0.9
- *
- * Returns the updated WeightedGrapheme (a new object — does not mutate input).
- */
-export function updateAfterAnswer(
-  prev: WeightedGrapheme,
-  correct: boolean
-): WeightedGrapheme {
-  let { weight, correctStreak, totalSeen, totalCorrect } = prev;
-  totalSeen += 1;
-  if (correct) {
-    totalCorrect += 1;
-    correctStreak += 1;
-    if (correctStreak >= STREAK_THRESHOLD) {
-      weight = 0;
-    } else {
-      weight = Math.max(0, weight - 1);
-    }
-  } else {
-    correctStreak = 0;
-    weight = Math.min(MAX_WEIGHT, weight + 2);
-  }
-
-  const accuracy = totalSeen === 0 ? 0 : totalCorrect / totalSeen;
-  const mastered =
-    weight === 0 &&
-    totalSeen >= MASTERED_MIN_SEEN &&
-    accuracy >= MASTERED_MIN_ACCURACY;
-
-  return {
-    ...prev,
-    weight,
-    correctStreak,
-    totalSeen,
-    totalCorrect,
-    mastered,
-    lastAnswered: new Date().toISOString(),
-  };
+  // Pick the highest score (weighted random — soft max via softmax-like sampling)
+  // For simplicity, just pick argmax with some randomness.
+  const maxScore = Math.max(...scores);
+  // Pick from candidates whose score is within 5 of max (near-ties)
+  const topCandidates = candidates.filter((_, i) => scores[i] >= maxScore - 5);
+  return topCandidates[Math.floor(Math.random() * topCandidates.length)];
 }
 
 /**
  * Picks 3 distractors for the multiple-choice mode.
  * Prefers graphemes from the same subcategory, then same category, then any.
- * Excludes the target and avoids duplicates.
  */
 export function pickDistractors(target: Grapheme, count: number): Grapheme[] {
   const sameSub = ALL_GRAPHEMES.filter(
@@ -132,30 +82,27 @@ export function pickDistractors(target: Grapheme, count: number): Grapheme[] {
 }
 
 /**
- * Color for a grapheme in the heat map, based on weight and mastered status.
+ * Color for a grapheme in the heat map, based on mastery score and status.
  * Returns a CSS color string.
  *   - mastered: emerald green
- *   - weight 0: light green
- *   - weight 1-3: yellow → orange
- *   - weight 4-6: orange → red
- *   - weight 7+: deep red
+ *   - high mastery (>=80): light green
+ *   - mid mastery (30..80): teal → yellow gradient
+ *   - low mastery (<30): yellow → red gradient
+ *   - new (never seen): border grey
  */
-export function weightToColor(w: WeightedGrapheme): string {
-  if (w.mastered) return "#5b8c5a"; // success green
-  if (w.weight === 0) {
-    if (w.totalSeen === 0) return "#e6e0d8"; // border grey — never seen
-    return "#b0c4b1"; // teal — seen and balanced
+export function masteryToColor(m: GraphemeMastery): string {
+  if (m.totalSeen === 0) return "#e6e0d8"; // border grey — never seen
+  if (m.status === "mastered") return "#5b8c5a"; // success green
+  const score = m.masteryScore;
+  if (score >= 80) return "#b0c4b1"; // teal — balanced
+  if (score >= 30) {
+    // yellow → teal gradient (30..80)
+    const t = (score - 30) / 50;
+    return lerpColor("#e5b567", "#b0c4b1", t);
   }
-  if (w.weight <= 3) {
-    // yellow → orange gradient
-    const t = w.weight / 3;
-    return lerpColor("#e5b567", "#c8553d", t);
-  }
-  if (w.weight <= 6) {
-    const t = (w.weight - 3) / 3;
-    return lerpColor("#c8553d", "#8b1e1e", t);
-  }
-  return "#8b1e1e"; // deep red
+  // red → yellow gradient (0..30)
+  const t = score / 30;
+  return lerpColor("#c8553d", "#e5b567", t);
 }
 
 function lerpColor(a: string, b: string, t: number): string {
@@ -175,3 +122,40 @@ function hexToRgb(hex: string): { r: number; g: number; b: number } {
     b: parseInt(h.substring(4, 6), 16),
   };
 }
+
+// ============================================================================
+// Backwards-compatible helpers for the ring training module
+// (kept so the old ring code still imports cleanly while we migrate it)
+// ============================================================================
+
+/**
+ * @deprecated Use pickNextGrapheme(mastery, lastId, pool) directly.
+ * Adapter that takes a weights map (legacy) — converts weight to a pseudo-mastery.
+ */
+export function pickNextGraphemeFromWeights(
+  weights: Record<string, { weight: number; masteryScore?: number; status?: string }>,
+  lastId: string | null,
+  pool: Grapheme[] = ALL_GRAPHEMES
+): Grapheme {
+  const now = Date.now();
+  const candidates = pool.filter((g) => g.id !== lastId);
+  if (candidates.length === 0) return pool[0] ?? ALL_GRAPHEMES[0];
+  if (candidates.length === 1) return candidates[0];
+
+  const scores = candidates.map((g) => {
+    const w = weights[g.id];
+    if (!w) return 10 + Math.random() * 5;
+    const pseudoMastery = w.masteryScore ?? Math.max(0, 70 - w.weight * 5);
+    const weaknessBonus = 100 - pseudoMastery;
+    const masteredPenalty = w.status === "mastered" ? 50 : 0;
+    return weaknessBonus - masteredPenalty + Math.random() * 5;
+  });
+
+  const maxScore = Math.max(...scores);
+  const topCandidates = candidates.filter((_, i) => scores[i] >= maxScore - 5);
+  return topCandidates[Math.floor(Math.random() * topCandidates.length)];
+}
+
+// Re-export for backward compatibility
+export const MAX_WEIGHT = 10;
+export const STREAK_THRESHOLD = 5;

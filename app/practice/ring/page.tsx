@@ -6,19 +6,24 @@ import Header from "../../../components/Header";
 import { ALL_GRAPHEMES } from "../../../lib/data/graphemes";
 import {
   Grapheme,
-  WeightedGrapheme,
+  GraphemeMastery,
   RingDirection,
   RingAnswerMode,
   RingSessionStats,
 } from "../../../lib/types";
-import { useWeights, MAX_WEIGHT, STREAK_THRESHOLD } from "../../../lib/store/weights";
+import { useMastery } from "../../../lib/store/mastery";
 import { useProgress } from "../../../lib/store/progress";
 import {
   pickNextGrapheme,
   pickDistractors,
-  updateAfterAnswer,
-  weightToColor,
+  masteryToColor,
 } from "../../../lib/spaced-repetition";
+import { useWakeLock } from "../../../lib/useWakeLock";
+
+// Visual constants for the weight bar (kept for UI display even though algorithm changed)
+const MAX_DISPLAY_SCORE = 100;
+const REVIEW_THRESHOLD = 30;
+const MASTERED_THRESHOLD = 80;
 
 interface Question {
   target: Grapheme;
@@ -36,11 +41,11 @@ function shuffle<T>(arr: T[]): T[] {
 }
 
 function newQuestion(
-  weights: Record<string, WeightedGrapheme>,
+  mastery: Record<string, GraphemeMastery>,
   lastId: string | null,
   direction?: RingDirection
 ): Question {
-  const target = pickNextGrapheme(weights, lastId);
+  const target = pickNextGrapheme(mastery, lastId);
   const dir: RingDirection = direction ?? (Math.random() < 0.5 ? "a" : "b");
   const distractors = pickDistractors(target, 3);
   const options = shuffle([target, ...distractors]);
@@ -59,11 +64,10 @@ function newSessionStats(): RingSessionStats {
 }
 
 export default function RingPage() {
-  const weightsMap = useWeights((s) => s.weights);
-  const lastId = useWeights((s) => s.lastId);
-  const setWeight = useWeights((s) => s.set);
-  const setLastId = useWeights((s) => s.setLastId);
-  const resetWeights = useWeights((s) => s.reset);
+  const masteryMap = useMastery((s) => s.mastery);
+  const recordAnswerMastery = useMastery((s) => s.recordAnswer);
+  const resetMastery = useMastery((s) => s.reset);
+  const [lastId, setLocalLastId] = useState<string | null>(null);
   const recordAnswer = useProgress((s) => s.recordAnswer);
 
   const [hydrated, setHydrated] = useState(false);
@@ -73,6 +77,15 @@ export default function RingPage() {
 
   // Phase: "intro" — choose settings; "running" — actively training; "summary" — session ended
   const [phase, setPhase] = useState<"intro" | "running" | "summary">("intro");
+
+  const { request: requestWakeLock, release: releaseWakeLock } = useWakeLock();
+  // Keep screen on while actively training
+  useEffect(() => {
+    if (phase === "running") {
+      requestWakeLock();
+      return () => releaseWakeLock();
+    }
+  }, [phase, requestWakeLock, releaseWakeLock]);
 
   // Settings
   const [answerMode, setAnswerMode] = useState<RingAnswerMode>("buttons");
@@ -91,7 +104,7 @@ export default function RingPage() {
   const [wasCorrect, setWasCorrect] = useState<boolean | null>(null);
 
   const startSession = useCallback(() => {
-    const q = newQuestion(weightsMap, lastId, directionMode === "mixed" ? undefined : directionMode);
+    const q = newQuestion(masteryMap, lastId, directionMode === "mixed" ? undefined : directionMode);
     setQuestion(q);
     setAnswered(false);
     setSelectedIdx(null);
@@ -99,31 +112,27 @@ export default function RingPage() {
     setWasCorrect(null);
     setSession(newSessionStats());
     setPhase("running");
-  }, [weightsMap, lastId, directionMode]);
+  }, [masteryMap, lastId, directionMode]);
 
   const stopSession = useCallback(() => {
     setPhase("summary");
   }, []);
 
   const advance = useCallback(() => {
-    const q = newQuestion(weightsMap, lastId, directionMode === "mixed" ? undefined : directionMode);
+    const q = newQuestion(masteryMap, lastId, directionMode === "mixed" ? undefined : directionMode);
     setQuestion(q);
     setAnswered(false);
     setSelectedIdx(null);
     setInputValue("");
     setWasCorrect(null);
-  }, [weightsMap, lastId, directionMode]);
+  }, [masteryMap, lastId, directionMode]);
 
   const handleAnswer = useCallback(
     (correct: boolean) => {
       if (!question || answered) return;
-
-      const prev = weightsMap[question.target.id];
-      if (!prev) return;
-
-      const updated = updateAfterAnswer(prev, correct);
-      setWeight(question.target.id, updated);
-      setLastId(question.target.id);
+      // Unified mastery store handles all state updates (interval, score, status, recentAnswers)
+      recordAnswerMastery(question.target.id, "ring", correct);
+      setLocalLastId(question.target.id);
       recordAnswer("ring", correct);
       setWasCorrect(correct);
 
@@ -141,7 +150,7 @@ export default function RingPage() {
       });
       setAnswered(true);
     },
-    [question, answered, weightsMap, setWeight, setLastId, recordAnswer]
+    [question, answered, recordAnswerMastery, recordAnswer]
   );
 
   const handleButtonAnswer = (idx: number) => {
@@ -203,18 +212,20 @@ export default function RingPage() {
             Кольцевая тренировка
           </h1>
           <p className="text-[var(--foreground-muted)] mb-6">
-            Бесконечная тренировка с весами. Графемы, в которых вы ошибаетесь,
-            появляются чаще. Пять правильных ответов подряд гасят вес до нуля.
+            Бесконечная тренировка с единым mastery-трекером. Графемы, в которых
+            вы ошибаетесь, появляются чаще. Прогресс сохраняется между сессиями
+            и затухает без практики.
           </p>
 
           {/* Algorithm explainer */}
           <div className="bg-[var(--accent-teal)]/10 border-l-4 border-[var(--accent-teal)] p-4 rounded-r-md mb-8 text-sm">
-            <p className="font-semibold text-[var(--foreground)] mb-2">Как работает:</p>
+            <p className="font-semibold text-[var(--foreground)] mb-2">Как работает (упрощённый SM-2):</p>
             <ul className="space-y-1 text-[var(--foreground-muted)]">
-              <li>• Неправильный ответ: <strong className="text-[var(--accent-vermilion)]">+2 к весу</strong> (макс. {MAX_WEIGHT})</li>
-              <li>• Правильный ответ: <strong className="text-[var(--accent-success)]">−1 к весу</strong></li>
-              <li>• Streak из <strong>{STREAK_THRESHOLD}</strong> правильных подряд: вес обнуляется</li>
-              <li>• После 10+ правильных с точностью 90%+ — графема «освоена» (почти исчезает)</li>
+              <li>• Правильный ответ: <strong className="text-[var(--accent-success)]">+10 к mastery</strong>, интервал × 2 (макс. 30 дней)</li>
+              <li>• Неправильный ответ: <strong className="text-[var(--accent-vermilion)]">−20 к mastery</strong>, интервал = 1 день</li>
+              <li>• Каждый день без практики: mastery <strong className="text-[var(--foreground)]">−5</strong> (забывание)</li>
+              <li>• При mastery ≥ 80 и 10+ ответов — графема «освоена» (появляется редко)</li>
+              <li>• Графемы с истёкшим интервалом (due) — приоритет к показу</li>
             </ul>
           </div>
 
@@ -250,7 +261,7 @@ export default function RingPage() {
               <p className="text-sm font-medium text-[var(--foreground)] mb-3">
                 Текущее состояние весов:
               </p>
-              <HeatMap weights={weightsMap} compact />
+              <HeatMap mastery={masteryMap} compact />
             </div>
           )}
 
@@ -266,7 +277,7 @@ export default function RingPage() {
               <button
                 onClick={() => {
                   if (confirm("Сбросить все веса? Это удалит прогресс кольцевой тренировки.")) {
-                    resetWeights();
+                    resetMastery();
                   }
                 }}
                 className="text-xs text-[var(--foreground-muted)] hover:text-[var(--accent-vermilion)]"
@@ -319,9 +330,9 @@ export default function RingPage() {
 
           <div className="mb-6">
             <p className="text-sm font-medium text-[var(--foreground)] mb-3">
-              Состояние весов после сессии:
+              Состояние прогресса после сессии:
             </p>
-            <HeatMap weights={weightsMap} compact />
+            <HeatMap mastery={masteryMap} compact />
           </div>
 
           <div className="flex gap-3">
@@ -345,7 +356,7 @@ export default function RingPage() {
 
   // ---- RUNNING SCREEN ----
   if (phase === "running" && question) {
-    const currentWeight = weightsMap[question.target.id];
+    const currentMastery = masteryMap[question.target.id];
     const sessionAccuracy =
       session.total === 0 ? 0 : Math.round((session.correct / session.total) * 100);
     const correctIdx = question.options.findIndex((o) => o.id === question.target.id);
@@ -386,25 +397,28 @@ export default function RingPage() {
           <Sparkline recent={session.recent} />
 
           {/* Weight bar of current grapheme */}
-          {currentWeight && (
+          {currentMastery && (
             <div className="mb-6">
               <div className="flex justify-between text-xs text-[var(--foreground-muted)] mb-1">
                 <span>
-                  Вес графемы: <strong className="text-[var(--foreground)]">{currentWeight.weight}</strong>/{MAX_WEIGHT}
-                </span>
-                <span>
-                  Streak по графеме: <strong className="text-[var(--foreground)]">{currentWeight.correctStreak}</strong>/{STREAK_THRESHOLD}
-                  {currentWeight.mastered && (
+                  Mastery: <strong className="text-[var(--foreground)]">{currentMastery.masteryScore}</strong>/100
+                  {currentMastery.status === "mastered" && (
                     <span className="ml-2 text-[var(--accent-success)] font-semibold">✓ Освоена</span>
                   )}
+                  {currentMastery.status === "new" && (
+                    <span className="ml-2 text-[var(--foreground-muted)]">новая</span>
+                  )}
+                </span>
+                <span>
+                  След. повтор: <strong className="text-[var(--foreground)]">{formatDaysFromNow(currentMastery.nextReviewAt)}</strong>
                 </span>
               </div>
               <div className="h-2 bg-[var(--border)] rounded-full overflow-hidden flex">
                 <div
                   className="h-full transition-all duration-300"
                   style={{
-                    width: `${(currentWeight.weight / MAX_WEIGHT) * 100}%`,
-                    backgroundColor: weightToColor(currentWeight),
+                    width: `${currentMastery.masteryScore}%`,
+                    backgroundColor: masteryToColor(currentMastery),
                   }}
                 />
               </div>
@@ -515,9 +529,9 @@ export default function RingPage() {
                         ? question.target.romanization || "(пусто)"
                         : question.target.char}
                     </span>
-                    {currentWeight && currentWeight.weight > 0 && (
+                    {currentMastery && currentMastery.masteryScore < 80 && (
                       <span className="ml-2 text-[var(--foreground-muted)]">
-                        (вес: {currentWeight.weight})
+                        (mastery: {currentMastery.masteryScore})
                       </span>
                     )}
                   </p>
@@ -546,9 +560,9 @@ export default function RingPage() {
                 {question.target.name && (
                   <> — {question.target.name.ru}</>
                 )}
-                {currentWeight && currentWeight.weight > 0 && (
+                {currentMastery && currentMastery.masteryScore < 100 && (
                   <span className="ml-2 text-[var(--foreground-muted)]">
-                    (вес: {currentWeight.weight})
+                    (освоенность: {currentMastery.masteryScore}/100)
                   </span>
                 )}
               </p>
@@ -569,9 +583,9 @@ export default function RingPage() {
           {/* Heat map at the bottom */}
           <div className="mt-8 pt-6 border-t border-[var(--border)]">
             <p className="text-xs text-[var(--foreground-muted)] mb-2 uppercase tracking-wider">
-              Теплокарта весов ({ALL_GRAPHEMES.length} графем)
+              Теплокарта освоенности ({ALL_GRAPHEMES.length} графем)
             </p>
-            <HeatMap weights={weightsMap} compact />
+            <HeatMap mastery={masteryMap} compact />
           </div>
         </main>
       </>
@@ -663,10 +677,10 @@ function Sparkline({ recent }: { recent: boolean[] }) {
 }
 
 function HeatMap({
-  weights,
+  mastery,
   compact = false,
 }: {
-  weights: Record<string, WeightedGrapheme>;
+  mastery: Record<string, GraphemeMastery>;
   compact?: boolean;
 }) {
   return (
@@ -676,24 +690,24 @@ function HeatMap({
       }`}
     >
       {ALL_GRAPHEMES.map((g) => {
-        const w = weights[g.id];
-        const color = w ? weightToColor(w) : "#e6e0d8";
-        const weight = w?.weight ?? 0;
-        const mastered = w?.mastered ?? false;
-        const seen = w?.totalSeen ?? 0;
+        const m = mastery[g.id];
+        const color = m ? masteryToColor(m) : "#e6e0d8";
+        const score = m?.masteryScore ?? 0;
+        const status = m?.status ?? "new";
+        const seen = m?.totalSeen ?? 0;
         return (
           <div
             key={g.id}
             className="aspect-square rounded flex flex-col items-center justify-center text-center"
-            style={{ backgroundColor: color, color: weight > 4 ? "#fff" : "var(--foreground)" }}
-            title={`${g.char} (${g.romanization || "—"}) — вес: ${weight}, просмотрено: ${seen}${mastered ? ", освоена" : ""}`}
+            style={{ backgroundColor: color, color: score < 30 && seen > 0 ? "#fff" : "var(--foreground)" }}
+            title={`${g.char} (${g.romanization || "—"}) — mastery: ${score}, просмотрено: ${seen}${status === "mastered" ? ", освоена" : status === "new" ? ", новая" : ""}`}
           >
             <span className={`font-hangul ${compact ? "text-sm" : "text-base"} leading-none`}>
               {g.char}
             </span>
             {!compact && (
               <span className="text-[9px] mt-0.5 opacity-80">
-                {mastered ? "✓" : weight > 0 ? weight : ""}
+                {status === "mastered" ? "✓" : seen > 0 ? score : ""}
               </span>
             )}
           </div>
@@ -701,4 +715,17 @@ function HeatMap({
       })}
     </div>
   );
+}
+
+/** Format the next review time as a human-readable string. */
+function formatDaysFromNow(isoDate: string): string {
+  const now = Date.now();
+  const target = new Date(isoDate).getTime();
+  const diffMs = target - now;
+  const diffDays = Math.round(diffMs / (24 * 60 * 60 * 1000));
+  if (diffDays < 0) return "сегодня (просрочено)";
+  if (diffDays === 0) return "сегодня";
+  if (diffDays === 1) return "завтра";
+  if (diffDays < 7) return `через ${diffDays} дн.`;
+  return `через ${Math.round(diffDays / 7)} нед.`;
 }

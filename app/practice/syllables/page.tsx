@@ -23,6 +23,8 @@ import {
   AUTO_EVAL_WINDOW,
 } from "../../../lib/data/syllable-levels";
 import { useProgress } from "../../../lib/store/progress";
+import { useMastery } from "../../../lib/store/mastery";
+import { useWakeLock } from "../../../lib/useWakeLock";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -312,6 +314,15 @@ export default function SyllablesPage() {
 
   const [phase, setPhase] = useState<Phase>("intro");
 
+  const { request: requestWakeLock, release: releaseWakeLock } = useWakeLock();
+  // Keep screen on during active training
+  useEffect(() => {
+    if (phase === "question") {
+      requestWakeLock();
+      return () => releaseWakeLock();
+    }
+  }, [phase, requestWakeLock, releaseWakeLock]);
+
   // Settings
   const [taskType, setTaskType] = useState<TaskType>("mixed");
   const [selectedLevel, setSelectedLevel] = useState<number | "auto">(1);
@@ -335,6 +346,7 @@ export default function SyllablesPage() {
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
 
   const recordAnswer = useProgress((s) => s.recordAnswer);
+  const recordMastery = useMastery((s) => s.recordAnswer);
 
   // Build a fresh session
   const startSession = useCallback(() => {
@@ -380,6 +392,12 @@ export default function SyllablesPage() {
     setWasCorrect(correct);
     setAnswered(true);
     recordAnswer("syllables", correct);
+    // Feed mastery for each component separately (more granular signal)
+    recordMastery(q.decomp.initial.char, "syllables", correctInitial);
+    recordMastery(q.decomp.medial.char, "syllables", correctMedial);
+    if (q.decomp.final) {
+      recordMastery(q.decomp.final.char, "syllables", correctFinal);
+    }
     setResults((r) => [...r, { question: q, correct }]);
   };
 
@@ -394,6 +412,13 @@ export default function SyllablesPage() {
     setWasCorrect(correct);
     setAnswered(true);
     recordAnswer("syllables", correct);
+    // For compose/syllable-to-rr: feed mastery for all components together
+    // (correct answer means user recognized all components)
+    recordMastery(q.decomp.initial.char, "syllables", correct);
+    recordMastery(q.decomp.medial.char, "syllables", correct);
+    if (q.decomp.final) {
+      recordMastery(q.decomp.final.char, "syllables", correct);
+    }
     setResults((r) => [...r, { question: q, correct }]);
   };
 
